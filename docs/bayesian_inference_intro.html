@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ベイズ推定入門 ―― 赤い玉を見て、どの袋かを考える</title><style>
+:root{color-scheme:light;--ink:#243435;--accent:#086b60;--line:#d8dfda}
+*{box-sizing:border-box}body{margin:0;background:#faf9f5;color:var(--ink);font:16px/1.95 -apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic Pro","Yu Gothic",sans-serif}main,header div{max-width:54rem;margin:auto;padding:0 1.4rem}header{border-bottom:1px solid var(--line);background:#fffefa}header div{padding-block:.7rem}a{color:var(--accent);text-underline-offset:.2em}h1{font-size:clamp(1.8rem,4vw,2.5rem);line-height:1.5;margin:2.5rem 0 1.25rem}h1 small{display:block;font-size:.58em;color:#526666;margin-top:.4em}h2{font-size:1.5rem;line-height:1.55;margin:2.8rem 0 1rem;border-top:1px solid var(--line);padding-top:1.2rem}h3{font-size:1.15rem;margin-top:1.7rem}section{scroll-margin:1rem}nav{background:#edf4ef;padding:1rem 1.3rem;border-radius:6px;margin:1.6rem 0}nav div{display:grid;gap:.15rem}table{width:100%;border-collapse:collapse;background:#fffefa;font-size:.94rem}th,td{padding:.55rem .7rem;border:1px solid var(--line);text-align:left;min-width:6rem}th{background:#edf4ef}.scroll,pre{overflow-x:auto}.formula{overflow-x:auto;padding:1.3rem;background:#edf4ef;font-size:1.25rem}.math{white-space:nowrap}pre{background:#213536;color:#f0f5ef;padding:1rem 1.2rem;border-radius:6px;line-height:1.55}code{font-family:ui-monospace,monospace}main{padding-bottom:3rem}a:focus-visible{outline:2px solid var(--accent)}@media print{nav,header{display:none}pre{white-space:pre-wrap;color:#000;background:#fff}h2,h3{break-after:avoid}}
+</style></head><body><header><div><a href="ahc_overview.html">AHC 解法ノート</a></div></header><main><h1>ベイズ推定入門<small>赤い玉を見て、どの袋かを考える</small></h1>
+<p>中身の見えない袋から赤い玉が出た。赤い玉が多い袋を選んだ可能性は、どれくらい高くなっただろうか。さらにもう一回引くと、袋を当てやすくなるだろうか。</p>
+<p>この二つの問いを、まず玉の個数を数えて解いてみよう。そこからベイズの定理を導き、候補が多すぎて数え切れないときに使う <strong>MCMC（マルコフ連鎖モンテカルロ法）</strong> まで進む。第4章では、対数を使って観測から得られる情報の量も計算する。最後のPythonコードは標準ライブラリだけで動く。</p>
+<nav aria-label="目次"><strong>目次</strong><div><a href="#chapter-1">1. 赤い玉が出た。どの袋から出たのか</a>
+<a href="#chapter-2">2. 今の数え方に名前をつける</a>
+<a href="#chapter-3">3. 同じ袋からもう一回引く</a>
+<a href="#chapter-4">4. もう一回調べる価値はあるか</a>
+<a href="#mutual-information">　相互情報量で、次に何を測るか決める</a>
+<a href="#chapter-5">5. 候補が多くて足し算ができないときのMCMC</a>
+<a href="#chapter-6">6. AHCの問題で、観測をどう解答に使うか</a></div></nav>
+<section id="chapter-1"><h2>1. 赤い玉が出た。どの袋から出たのか</h2>
+<p>箱の中に同じ大きさの袋が四つある。一つはA型、残りの三つはB型で、中身は次のようになっている。</p>
+<div class="scroll"><table><thead><tr><th scope="col">袋の種類</th><th scope="col">袋の数</th><th scope="col">袋一つに入っている玉</th></tr></thead><tbody><tr><td>A型</td><td>1袋</td><td>赤8個、白2個</td></tr><tr><td>B型</td><td>3袋</td><td>赤2個、白8個</td></tr></tbody></table></div>
+<p>袋を一つ無作為に選び、そこから玉を一つ無作為に引く。色を見る前なら、選んだ袋がA型である確率は <strong>1/4</strong> である。では、引いた玉が赤だったらどうだろう。</p>
+<p>四つの袋には同じ数の玉が入っているので、全部で40個ある玉のどれも、今回引かれる確率は等しい。そのうち、赤い玉だけを机に並べたつもりで数える。</p>
+<div class="scroll"><table><thead><tr><th scope="col">赤い玉の出どころ</th><th scope="col">個数</th></tr></thead><tbody><tr><td>A型の袋</td><td>1袋 × 8個 = 8個</td></tr><tr><td>B型の袋</td><td>3袋 × 2個 = 6個</td></tr><tr><td>合計</td><td>14個</td></tr></tbody></table></div>
+<p>見た玉は、この14個のどれかである。そのうち8個がA型の袋に入っていた。したがって、<strong>赤を見た後、袋がA型である確率は 8/14 = 4/7（約57%）</strong> になる。</p>
+<p>「A型なら赤が出る確率」は8/10である。一方、今知りたい「赤が出たときにA型である確率」は8/14である。二つの問いでは、分母に何を数えるかが違う。B型の袋も三つあるので、そこから赤が出た可能性が相当に残る。</p>
+</section>
+<section id="chapter-2"><h2>2. 今の数え方に名前をつける</h2>
+<p>知りたいことについて立てた候補を <strong>仮説</strong>、実際に見た結果を <strong>観測</strong> と呼ぶ。ここでの仮説は「袋はA型」「袋はB型」の二つ、観測は「玉が赤」だった。</p>
+<div class="scroll"><table><thead><tr><th scope="col">仮説</th><th scope="col">見る前の確率（事前確率）</th><th scope="col">その仮説なら赤が出る確率（尤度）</th><th scope="col">両方が起きる確率</th><th scope="col">赤を見た後の確率（事後確率）</th></tr></thead><tbody><tr><td>A型</td><td>1/4</td><td>8/10</td><td>8/40</td><td>8/14</td></tr><tr><td>B型</td><td>3/4</td><td>2/10</td><td>6/40</td><td>6/14</td></tr><tr><td>合計</td><td>1</td><td></td><td>14/40</td><td>1</td></tr></tbody></table></div>
+<p><strong>尤度（ゆうど）</strong> は、それぞれの仮説のもとで、今回見た結果がどれくらい出やすいかを表す。事前確率と尤度を掛ければ、「その袋を選び、そこから赤が出る」確率になる。最後に、各行を「赤が出る確率の合計」14/40で割る。これで赤を見た後の候補全体が100%になる。この割り算を <strong>正規化</strong> と呼ぶ。</p>
+<p>この表の計算を、どんな仮説と観測にも使える形に書いたものが <strong>ベイズの定理</strong> である。</p>
+<div class="formula"><math display="block"><mrow><mi>P</mi><mo>(</mo><mi>H</mi><mo>∣</mo><mi>D</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mi>P</mi><mo>(</mo><mi>H</mi><mo>)</mo><mi>P</mi><mo>(</mo><mi>D</mi><mo>∣</mo><mi>H</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mi>D</mi><mo>)</mo></mrow></mfrac></mrow></math></div>
+<p>縦線は「右側の条件が分かっているとき」と読む。左辺は「データ <math><mrow><mi>D</mi></mrow></math> を見たとき、仮説 <math><mrow><mi>H</mi></mrow></math> が正しい確率」。右辺の分母 <math><mrow><mi>P</mi><mo>(</mo><mi>D</mi><mo>)</mo></mrow></math> は、表の各行で計算した「事前確率 × 尤度」を、すべての候補について足せば求まる。この計算で、観測に合わせて未知のものの確率を更新するのが <strong>ベイズ推定</strong> である。</p>
+<p>分母も自分で作れる。赤を <math><mrow><mi>R</mi></mrow></math> と書くと、赤が出る道筋は「Aを選んで赤」「Bを選んで赤」の二通りで、同時には起きない。そこで二つの確率を足す。</p>
+<div class="formula"><math display="block"><mrow><mi>P</mi><mo>(</mo><mi>R</mi><mo>)</mo><mo>=</mo><mi>P</mi><mo>(</mo><mi>A</mi><mo>)</mo><mi>P</mi><mo>(</mo><mi>R</mi><mo>∣</mo><mi>A</mi><mo>)</mo><mo>+</mo><mi>P</mi><mo>(</mo><mi>B</mi><mo>)</mo><mi>P</mi><mo>(</mo><mi>R</mi><mo>∣</mo><mi>B</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mn>8</mn></mrow><mrow><mn>40</mn></mrow></mfrac><mo>+</mo><mfrac><mrow><mn>6</mn></mrow><mrow><mn>40</mn></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>14</mn></mrow><mrow><mn>40</mn></mrow></mfrac></mrow></math></div>
+<p>観測によってどれだけ見方が変わったかは、二つの仮説の確率の比でも読める。この比を <strong>オッズ</strong> と呼ぶ。同じ分母で割った二つの事後確率の比を取ると、正規化に使った分母が消える。</p>
+<div class="formula"><math display="block"><mrow><mfrac><mrow><mi>P</mi><mo>(</mo><mi>A</mi><mo>∣</mo><mi>R</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mi>B</mi><mo>∣</mo><mi>R</mi><mo>)</mo></mrow></mfrac><mo>=</mo><mfrac><mrow><mi>P</mi><mo>(</mo><mi>A</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mi>B</mi><mo>)</mo></mrow></mfrac><mo>×</mo><mfrac><mrow><mi>P</mi><mo>(</mo><mi>R</mi><mo>∣</mo><mi>A</mi><mo>)</mo></mrow><mrow><mi>P</mi><mo>(</mo><mi>R</mi><mo>∣</mo><mi>B</mi><mo>)</mo></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>3</mn></mrow></mfrac><mo>×</mo><mfrac><mrow><mn>0.8</mn></mrow><mrow><mn>0.2</mn></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>4</mn></mrow><mrow><mn>3</mn></mrow></mfrac></mrow></math></div>
+<p>赤はB型よりA型で4倍出やすい。その一回を見たことで、A対Bの見込みが1対3から4対3に変わった。Aの確率に戻すと、合わせて7口のうちの4口で4/7になる。</p>
+</section>
+<section id="chapter-3"><h2>3. 同じ袋からもう一回引く</h2>
+<p>一個目の赤い玉を袋に戻し、よく混ぜてから、<strong>同じ袋</strong>から二個目を引く。袋の種類が決まっていれば、赤が出る確率は先ほどと同じである。ところが、私たちが袋について知っていることは変わった。二回目の計算は、赤を見る前の1/4ではなく、一回目の答え4/7から始める。</p>
+<div class="scroll"><table><thead><tr><th scope="col">二個目の色</th><th scope="col">A型の重み</th><th scope="col">B型の重み</th><th scope="col">二個目を見る前にその色を予測する確率</th><th scope="col">その色を見た後のA型の確率</th></tr></thead><tbody><tr><td>赤</td><td>4/7 × 8/10 = 16/35</td><td>3/7 × 2/10 = 3/35</td><td>19/35</td><td>16/19（約84%）</td></tr><tr><td>白</td><td>4/7 × 2/10 = 4/35</td><td>3/7 × 8/10 = 12/35</td><td>16/35</td><td>4/16 = 1/4</td></tr></tbody></table></div>
+<p>この表から二つの使い道が分かる。横に重みを足せば、<strong>次に何を見るかを予測</strong>できる。実際に色が分かったら、その行の合計で割って、<strong>袋についての推定を更新</strong>できる。</p>
+<p>赤の次に白が出ると、A型の確率は最初の1/4に戻る。A型で「赤、白」と出る確率は0.8 × 0.2、B型では0.2 × 0.8。今回の二観測の組は、両方の袋で同じくらい起きやすいためである。玉を戻さずに引く設定なら、一個目が出た後の袋の中身を数え直す必要がある。同じ観測結果でも、玉をどう引いたかによって尤度は変わる。</p>
+<p>同じ袋から玉を戻しながら何回も引く場合も、考え方は同じである。赤の回数を <math><mrow><mi>r</mi></mrow></math>、白の回数を <math><mrow><mi>w</mi></mrow></math> とする。赤一回はA対Bのオッズを4倍にし、白一回は0.2/0.8倍、つまり1/4倍にする。観測した順番に掛け合わせると、最終的なオッズ <math><mrow><mi>O</mi></mrow></math> とA型の確率は次の式になる。</p>
+<div class="formula"><math display="block"><mrow><mi>O</mi><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>3</mn></mrow></mfrac><mo>×</mo><msup><mn>4</mn><mrow><mi>r</mi></mrow></msup><mo>×</mo><mo>(</mo><mn>1</mn><mo>/</mo><mn>4</mn><msup><mo>)</mo><mrow><mi>w</mi></mrow></msup><mo>,</mo><mspace width="1em"/><mi>P</mi><mo>(</mo><mi>A</mi><mo>∣</mo><mi>r</mi><mo>,</mo><mi>w</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mi>O</mi></mrow><mrow><mn>1</mn><mo>+</mo><mi>O</mi></mrow></mfrac></mrow></math></div>
+<p>赤二回ならオッズは16対3、赤一回と白一回なら1対3。先ほどの表と一致する。袋の種類を固定すれば各回の抽選が独立なので、この例では順番によらず回数だけで計算できる。</p>
+</section>
+<section id="chapter-4"><h2>4. もう一回調べる価値はあるか</h2>
+<p>袋を正しく当てると100点、外すと0点のゲームにしよう。一個目は赤だった。今すぐ答えるなら、確率が高いA型を選ぶ。平均すると <strong>100 × 4/7 ≈ 57.1点</strong> が見込める。この、起こりうる結果をその確率で重み付けした平均が <strong>期待値</strong> である。</p>
+<p>二個目まで引ける場合は、色に応じて答えを変えられる。赤ならA型と答え、白ならB型と答える。上の表で、この作戦が当たるのは「A型かつ二個目が赤」または「B型かつ二個目が白」。合わせて <strong>16/35 + 12/35 = 28/35</strong> なので、期待得点は <strong>80点</strong> になる。</p>
+<p>追加の一回が10点かかるなら、調べて答えると差し引き70点で、今すぐ答える57.1点よりよい。30点かかるなら差し引き50点なので、今すぐ答える方がよい。AHCで「どこを測るか」「そろそろ答えるか」を考えるときにも、観測後にどんな判断ができるようになるかと、観測にいくらかかるかを比べられる。</p>
+<p>何点まで調査料を払えるだろう。調べてから色に合わせて答えるときの期待得点を「赤が出る確率 × 赤の後で当たる確率」と「白が出る確率 × 白の後で当たる確率」に分けてみる。</p>
+<div class="formula"><math display="block"><mrow><mn>100</mn><mo>(</mo><mfrac><mrow><mn>19</mn></mrow><mrow><mn>35</mn></mrow></mfrac><mo>×</mo><mfrac><mrow><mn>16</mn></mrow><mrow><mn>19</mn></mrow></mfrac><mo>+</mo><mfrac><mrow><mn>16</mn></mrow><mrow><mn>35</mn></mrow></mfrac><mo>×</mo><mfrac><mrow><mn>12</mn></mrow><mrow><mn>16</mn></mrow></mfrac><mo>)</mo><mo>=</mo><mn>80</mn></mrow></math></div>
+<p>したがって追加観測の価値は次の差になる。調査料がこの値と等しければ、二つの作戦の期待得点も等しい。</p>
+<div class="formula"><math display="block"><mrow><mn>80</mn><mo>−</mo><mn>100</mn><mo>×</mo><mfrac><mrow><mn>4</mn></mrow><mrow><mn>7</mn></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>160</mn></mrow><mrow><mn>7</mn></mrow></mfrac><mo>≈</mo><mn>22.86</mn></mrow></math></div>
+<h3 id="mutual-information">相互情報量で、次に何を測るか決める</h3>
+<p>一個目の赤を見て、袋がA型である確率は4/7になった。次に見るものを二つから選べるとしよう。① 玉を袋に戻し、よく混ぜてもう一個引く。② 袋とは無関係に赤・白を半々で表示するランプを見る。どちらも結果は二通りある。袋の正体をどれだけ教えてくれるだろうか。</p>
+<p>まず、袋の正体について今どれだけ迷っているかを数にする。A型の確率を p、B型の確率を 1−p とすると、次の h(p) をエントロピーと呼ぶ。log₂ は「2を何乗するとその数になるか」を表す。底を2にすると単位はビットになる。</p>
+<div class="formula">h(p) = −p log₂ p − (1−p) log₂(1−p)</div>
+<p>五分五分なら h(1/2) = 1 ビット。すでに答えが決まっていれば h(0) = h(1) = 0 ビットになる（確率0の項は0と数える）。今は h(4/7) ≈ 0.985 ビットで、五分五分に近い。ここから、次の色を見た後にどれだけ迷いが残るかを計算しよう。</p>
+<div class="scroll"><table><thead><tr><th scope="col">次に引く玉</th><th scope="col">その色が出る確率</th><th scope="col">見た後のA型の確率</th><th scope="col">残るエントロピー</th></tr></thead><tbody><tr><td>赤</td><td>19/35</td><td>16/19</td><td>0.629 ビット</td></tr><tr><td>白</td><td>16/35</td><td>4/16 = 1/4</td><td>0.811 ビット</td></tr></tbody></table></div>
+<p>まだ次の色は分からないので、赤と白それぞれの行を、その色の出やすさで重み付けする。残るエントロピーは平均で (19/35) × 0.629 + (16/35) × 0.811 ≈ 0.712 ビット。引く前と比べて 0.985 − 0.712 ≈ 0.273 ビット減る。この観測前に見積もった減少量が、袋の種類と次の色の相互情報量である。</p>
+<p>②のランプは、どちらの型でも赤を表示する確率が1/2だ。赤を見ても白を見てもA型の確率は4/7のままで、残るエントロピーは0.985ビット。したがって相互情報量は0ビットになる。ランプの色そのものは予測しにくくても、袋を見分ける手掛かりは得られない。</p>
+<p>一般に、未知の状態を X、試す観測を q、その返答を Y と書く。これまでに得たデータを固定し、現在の各候補の確率から求めたエントロピーを H(X) とする。観測 q を選んだときの相互情報量は次の式で計算できる。Σ は、ありうる返答 y について足すという意味である。</p>
+<div class="formula">I(X; Y ∣ q) = H(X) − Σᵧ P(y ∣ q) H(X ∣ Y=y, q)</div>
+<p>AHC025のように、重さを仮定すれば天秤の返答が決まる問題では、もっと簡単に計算できる。現在の重さ候補を返答ごとに分け、各組に入った候補の確率を合計する。その合計が返答の予測確率になる。測定誤差がなければ、返答の不確かさはすべて重さの不確かさから来るので、返答のエントロピーがそのまま相互情報量になる。例えば等号が起きない比較で、左右に傾く確率が50%ずつなら1ビット、90%と10%なら約0.469ビット。重さ候補を絞る目的なら前者を選ぶ。候補をMCMCで得た場合は、各返答を予測した標本の割合でこの確率を近似できる。</p>
+<p>同じ玉の観測でも、相互情報量は約0.273ビット、上で計算した正答の期待得点の増加は約22.86点である。調査料が何点なら払うかを決めるには、観測後に選ぶ解答とその得点まで計算する。</p>
+</section>
+<section id="chapter-5"><h2>5. 候補が多くて足し算ができないときのMCMC</h2>
+<p>ここまでは袋が二種類なので、全候補の重みを足せば答えが出た。たとえば未知の油田が10個あり、それぞれに置き場所が100通りあれば、単純な組合せは <math><mrow><msup><mn>100</mn><mrow><mn>10</mn></mrow></msup></mrow></math> 通りもある。一つの配置を仮定して観測との整合性を計算できても、全配置の重みを足すのは難しい。</p>
+<p>MCMCでは、候補の間を何度も移動し、<strong>長く続けたときに各候補で過ごす時間の割合が、求めたい確率に近づく</strong>ように移動規則を作る。「マルコフ連鎖」は、今いる状態に応じて次の状態を決める仕組み。「モンテカルロ」は、乱数で得た標本から割合や平均を見積もることを指す。ベイズ推定で求めたい事後分布を、この方法の行き先に指定できる。</p>
+<h3>袋を行き来して、16/19を再現する</h3>
+<p>二回とも赤だった場合を使う。A型の重みは <math><mrow><mo>(</mo><mn>1</mn><mo>/</mo><mn>4</mn><mo>)</mo><mo>×</mo><mn>0.8</mn><mn>²</mn><mo>=</mo><mn>0.16</mn></mrow></math>、B型は <math><mrow><mo>(</mo><mn>3</mn><mo>/</mo><mn>4</mn><mo>)</mo><mo>×</mo><mn>0.2</mn><mn>²</mn><mo>=</mo><mn>0.03</mn></mrow></math>。比は <strong>16対3</strong> である。次のようにすごろくの駒を動かす。</p>
+<ol><li>駒をAかBに置き、反対の袋への移動を提案する。</li><li>行き先の重みが今以上なら必ず移る。小さければ「行き先の重み ÷ 今の重み」の確率で移り、残りの場合は今の袋にとどまる。</li><li><strong>とどまった回も含めて</strong>、その回が終わったときの袋を一回記録する。</li></ol>
+<p>この例では、AからBには <strong>3/16</strong> の確率で移り、BからAには必ず戻る。「重みが小さい袋にも時々移る」のが大切である。赤が二回出ても、B型が正解である可能性は残っているからだ。</p>
+<p>なぜこの規則でよいのか。仮に大勢の駒のうち16/19がA、3/19がBにいるとする。次の一歩でAからBへ移る割合は <math><mrow><mo>(</mo><mn>16</mn><mo>/</mo><mn>19</mn><mo>)</mo><mo>×</mo><mo>(</mo><mn>3</mn><mo>/</mo><mn>16</mn><mo>)</mo><mo>=</mo><mn>3</mn><mo>/</mo><mn>19</mn></mrow></math>。逆にBからAへ移る割合も <math><mrow><mo>(</mo><mn>3</mn><mo>/</mo><mn>19</mn><mo>)</mo><mo>×</mo><mn>1</mn><mo>=</mo><mn>3</mn><mo>/</mo><mn>19</mn></mrow></math>。出ていく量と入ってくる量が釣り合い、全体の割合は変わらない。この割合を <strong>定常分布</strong> という。この二状態間は相互に移動でき、Aにとどまることもできるので、どちらから始めても長期の滞在割合はこの値に近づく。移動に成功した回だけを数えると、記録はAとBの交互になり、肝心の滞在時間が消えてしまう。</p>
+<p>一歩ごとの動きからも16/19を求められる。長く動かしたときAにいる割合を <math><mrow><mi>p</mi></mrow></math> と置く。次の一歩の後も割合が変わらないなら、「Aにいてそのまま残る分」と「BにいてAに移る分」の和が <math><mrow><mi>p</mi></mrow></math> に等しい。</p>
+<div class="formula"><math display="block"><mrow><mi>p</mi><mo>=</mo><mi>p</mi><mo>×</mo><mfrac><mrow><mn>13</mn></mrow><mrow><mn>16</mn></mrow></mfrac><mo>+</mo><mo>(</mo><mn>1</mn><mo>−</mo><mi>p</mi><mo>)</mo><mo>×</mo><mn>1</mn><mo>,</mo><mspace width="1em"/><mfrac><mrow><mn>19</mn></mrow><mrow><mn>16</mn></mrow></mfrac><mi>p</mi><mo>=</mo><mn>1</mn><mo>,</mo><mspace width="1em"/><mi>p</mi><mo>=</mo><mfrac><mrow><mn>16</mn></mrow><mrow><mn>19</mn></mrow></mfrac></mrow></math></div>
+<p>プログラムが記録するのは、各回でAなら1、Bなら0という数列である。第 <math><mrow><mi>t</mi></mrow></math> 回のこの数を <math><mrow><msub><mi>I</mi><mi>t</mi></msub></mrow></math> とすれば、次の平均がA型の事後確率の推定値になる。Σは「添字を順に変えて足す」という記号で、<math><mrow><mi>N</mi></mrow></math> は記録した回数である。</p>
+<div class="formula"><math display="block"><mrow><mover accent="true"><mrow><mi>p</mi></mrow><mo>^</mo></mover><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mi>N</mi></mrow></mfrac><msubsup><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mrow><mi>N</mi></mrow></msubsup><msub><mi>I</mi><mi>t</mi></msub><mo>=</mo><mfrac><mrow><mtext>Aにいた回数</mtext></mrow><mrow><mtext>記録した回数</mtext></mrow></mfrac></mrow></math></div>
+<h3>正解を知ってからコードで試す</h3>
+<p>以下をPython 3で実行できる。まず掛け算と割り算で厳密解を出し、次に同じ問題をMCMCで解く。MCMCのループが使うのは二つの重みの<strong>比</strong>だけで、正規化に使った合計値は渡していない。</p>
+<pre><code>from random import Random
+
+# 観測は「玉を戻して、同じ袋から二回引いたら、二回とも赤」
+weight = {&quot;A&quot;: (1 / 4) * 0.8**2, &quot;B&quot;: (3 / 4) * 0.2**2}
+exact = weight[&quot;A&quot;] / sum(weight.values())
+
+rng = Random(42)
+bag = &quot;B&quot;
+visits_to_a = 0
+steps = 100_000
+
+for _ in range(steps):
+    other = &quot;A&quot; if bag == &quot;B&quot; else &quot;B&quot;
+    accept = min(1.0, weight[other] / weight[bag])
+    if rng.random() &lt; accept:
+        bag = other
+    visits_to_a += (bag == &quot;A&quot;)  # 提案を断った回も一回に数える
+
+print(f&quot;厳密解  {exact:.4f}&quot;)
+print(f&quot;MCMC    {visits_to_a / steps:.4f}&quot;)</code></pre>
+<p>厳密解は約0.8421。まず <code>steps</code> を100に減らし、乱数の種や出発する袋を変えてみよう。短い列では割合がぶれる。長くすると、この例では厳密解の近くに落ち着く。</p>
+<h3>より大きな問題に移すとき</h3>
+<p>上の規則は <strong>メトロポリス法</strong> の例である。油田なら「一つの油田を選んで一マス動かす」のように次の配置を提案し、新旧の「事前確率 × 尤度」の比を計算する。行きと帰りの提案確率が同じなら袋と同じ式を使える。上下左右を等確率で選んで、盤外への提案をその場で棄却すると、隣接する二配置間の提案確率は対称になる。</p>
+<p>一方、「盤内で動ける方向から一様に選ぶ」と、端のマスから中央へ進む確率と、中央から端へ戻る確率が異なりうる。その場合は重みの比に <strong>逆向きの提案確率 ÷ 順向きの提案確率</strong> も掛け、1と比べて小さい方を受理確率にする。これが <strong>メトロポリス・ヘイスティングス法</strong> である。</p>
+<p>現在の配置を <math><mrow><mi>x</mi></mrow></math>、提案した配置を <math><mrow><mi>y</mi></mrow></math> と書く。<math><mrow><mi>W</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math> は配置 <math><mrow><mi>x</mi></mrow></math> の「事前確率 × 尤度」、<math><mrow><mi>q</mi><mo>(</mo><mi>y</mi><mo>∣</mo><mi>x</mi><mo>)</mo></mrow></math> は <math><mrow><mi>x</mi></mrow></math> から <math><mrow><mi>y</mi></mrow></math> を提案する確率である。移動を受け入れる確率を式にすると、次のようになる。</p>
+<div class="formula"><math display="block"><mrow><mi>α</mi><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo><mo>=</mo><mi>min</mi><mo>(</mo><mn>1</mn><mo>,</mo><mfrac><mrow><mi>W</mi><mo>(</mo><mi>y</mi><mo>)</mo><mi>q</mi><mo>(</mo><mi>x</mi><mo>∣</mo><mi>y</mi><mo>)</mo></mrow><mrow><mi>W</mi><mo>(</mo><mi>x</mi><mo>)</mo><mi>q</mi><mo>(</mo><mi>y</mi><mo>∣</mo><mi>x</mi><mo>)</mo></mrow></mfrac><mo>)</mo></mrow></math></div>
+<p>たとえば直線上の左・中央・右の三マスで、どのマスの重みも同じとする。隣から一様に選ぶと左から中央への提案は必ず出るが、中央から左への提案は半分しか出ない。そこで左から中央へは1/2で受理し、中央から左へは必ず受理する。実際に渡る確率はどちらも1/2になり、中央だけを過剰に数えずに済む。袋の例では反対の袋を提案する確率がどちら向きにも1なので、式には重みの比だけが残る。</p>
+<p>実用上は、今の提案で有力な候補を行き来できるかが難しい。一マスずつ動かすと、二つの有力配置の間に尤度がほぼゼロの配置が続き、同じ側に長く足止めされることがある。10万回記録しても、独立な標本を10万個得たことにはならない。小さい盤面で全列挙の答えと突き合わせる、異なる初期配置から得た推定を比べる、複数の油田をまとめて動かす提案も用意する、といった確認や工夫が役立つ。</p>
+</section>
+<section id="chapter-6"><h2>6. AHCの問題で、観測をどう解答に使うか</h2>
+<p>ここからは三つの問題を小さくして手で解いてみる。数値は計算のために用意した例である。どの問題でも、まず「何が隠れているか」を決めると、式のどこに観測が入るかが分かる。</p>
+<h3>AHC022 ―― 温度を測って出口を当てる</h3>
+<p>入口からワープすると、未知の出口に着く。出口には一つずつ別の入口が対応している。解答者はあらかじめ盤面に温度を設定でき、ワープ先の温度を雑音付きで測れる。知りたいのは、各入口がどの出口につながるかである。</p>
+<p>入口を二つ、出口を「高温」「低温」の二つとしよう。入口1が高温側につながる仮説を <math><mrow><mi>H</mi></mrow></math>、低温側につながる仮説を <math><mrow><mi>L</mi></mrow></math> とし、事前確率を半々とする。測定値を「高め」「低め」の二通りにまとめ、高温側で「高め」が出る確率を0.9、低温側で「高め」が出る確率を0.2とする。入口1で「高め」が出た後、高温側につながる確率はこうなる。</p>
+<div class="formula"><math display="block"><mrow><mi>P</mi><mo>(</mo><mi>H</mi><mo>∣</mo><mtext>入口1で高め</mtext><mo>)</mo><mo>=</mo><mfrac><mrow><mn>0.5</mn><mo>×</mo><mn>0.9</mn></mrow><mrow><mn>0.5</mn><mo>×</mo><mn>0.9</mn><mo>+</mo><mn>0.5</mn><mo>×</mo><mn>0.2</mn></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>9</mn></mrow><mrow><mn>11</mn></mrow></mfrac></mrow></math></div>
+<p>次に入口2で「低め」が出たとする。仮説 <math><mrow><mi>H</mi></mrow></math> が正しければ、残った入口2は必ず低温側なので、この結果の尤度は0.8である。仮説 <math><mrow><mi>L</mi></mrow></math> なら入口2は高温側で、尤度は0.1。対応が決まれば測定の雑音は独立として、先ほどのオッズに二回目の尤度比を掛ける。</p>
+<div class="formula"><math display="block"><mrow><mi>O</mi><mo>=</mo><mfrac><mrow><mn>9</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mo>×</mo><mfrac><mrow><mn>0.8</mn></mrow><mrow><mn>0.1</mn></mrow></mfrac><mo>=</mo><mn>36</mn><mo>,</mo><mspace width="1em"/><mi>P</mi><mo>(</mo><mi>H</mi><mo>∣</mo><mtext>両方の観測</mtext><mo>)</mo><mo>=</mo><mfrac><mrow><mn>36</mn></mrow><mrow><mn>37</mn></mrow></mfrac></mrow></math></div>
+<p>入口1を測り直さなくても、入口2の測定が入口1の推定を強めた。ここが袋の例に「出口は重複しない」という制約を加えた効果である。実装では二値化した温度の代わりに実際の整数測定値の尤度を使い、入口と出口が一対一になる対応を選ぶ。どの出口でも似た温度になる場所より、有力な出口同士で温度が異なる場所の方が、次の測定で対応を識別しやすい。</p>
+<h3>AHC025 ―― 天秤で分かるのは大小、欲しいのは重さ</h3>
+<p>荷物をいくつかの組に分け、組の総重量をできるだけそろえたい。個々の重さは見えず、天秤で分かるのは左右に載せた集合のどちらが重いかである。重さの候補を一つ選べば、その候補が観測と矛盾するかは判定できる。雑音のない比較では、矛盾する候補の尤度は0、矛盾しない候補の尤度は1である。</p>
+<p>重さの単位を選び、荷物の重さは正の実数で、重さ <math><mrow><mi>x</mi></mrow></math> の事前密度が <math><mrow><msup><mi>e</mi><mrow><mo>−</mo><mi>x</mi></mrow></msup></mrow></math> に比例する小例を考える。密度は、同じ幅の小区間を比べたとき、どの辺りに重さが入りやすいかを示す。三つの荷物について「軽い荷物 &lt; 真ん中の荷物 &lt; 重い荷物」が分かった。標本を一回更新する間だけ、両隣の現在値を1と3に固定する。このとき真ん中の重さ <math><mrow><mi>x</mi></mrow></math> が入りうる範囲は1から3の間である。元の密度のうち、その区間だけを残すと、区間内で <math><mrow><mi>x</mi></mrow></math> が2以下になる確率は次の通り。</p>
+<div class="formula"><math display="block"><mrow><mi>P</mi><mo>(</mo><mi>x</mi><mo>≤</mo><mn>2</mn><mo>∣</mo><mn>1</mn><mo>&lt;</mo><mi>x</mi><mo>&lt;</mo><mn>3</mn><mo>)</mo><mo>=</mo><mfrac><mrow><msup><mi>e</mi><mrow><mo>−</mo><mn>1</mn></mrow></msup><mo>−</mo><msup><mi>e</mi><mrow><mo>−</mo><mn>2</mn></mrow></msup></mrow><mrow><msup><mi>e</mi><mrow><mo>−</mo><mn>1</mn></mrow></msup><mo>−</mo><msup><mi>e</mi><mrow><mo>−</mo><mn>3</mn></mrow></msup></mrow></mfrac><mo>≈</mo><mn>0.731</mn></mrow></math></div>
+<p>分子は1〜2にあった確率、分母は1〜3にあった確率である。元の分布では軽い方が出やすいので、同じ幅でも1〜2の方が2〜3より起こりやすい。中点の2に決め打ちせず、この偏りに従って新しい重さを一つ引く。続いて他の荷物も、そのときの残りの重さを固定して引き直す。この <strong>ギブスサンプリング</strong> もMCMCの一種であり、条件付き分布から直接引けるので、その更新には受理・棄却の判定が要らない。</p>
+<p>こうして得られる一標本は、全荷物の重さを仮定した一つの状況である。ある組分けを各標本で採点してみれば、順位は同じでも一番重い荷物だけが飛び抜けていた場合に、どの程度偏るかも評価できる。</p>
+<h3>AHC045 ―― 返ってきた木から座標を推定する</h3>
+<p>都市の座標は長方形の範囲でしか分からない。何都市かを選んで質問すると、それらを最短の総延長で結ぶ道路の組（最小全域木）が返る。どの都市同士がつながったかは分かるが、道路の長さは教えてもらえない。最後の組分けと道路建設には距離が効くため、返答から座標の見当を付けたい。</p>
+<p>一直線上に都市A、B、Cがあり、Aは座標0、Bは4、Cは1・6・7のどこかに等確率であるとする。三都市を質問して「道路ABとBC」が返った。一直線上で総延長を最短にするには、座標順に隣り合う都市をつなげばよい。</p>
+<div class="scroll"><table><thead><tr><th scope="col">Cの候補座標</th><th scope="col">左からの順番</th><th scope="col">予測する道路</th><th scope="col">返答を見た後の確率</th></tr></thead><tbody><tr><td>1</td><td>A、C、B</td><td>ACとCB</td><td>0</td></tr><tr><td>6</td><td>A、B、C</td><td>ABとBC</td><td>1/2</td></tr><tr><td>7</td><td>A、B、C</td><td>ABとBC</td><td>1/2</td></tr></tbody></table></div>
+<p>候補6と7はいずれも返答を説明できる。事前の重みが各1/3なので、残った重みの合計2/3で割ると、座標6の事後確率と代表座標はこうなる。</p>
+<div class="formula"><math display="block"><mrow><mi>P</mi><mo>(</mo><mi>C</mi><mo>=</mo><mn>6</mn><mo>∣</mo><mtext>返答</mtext><mo>)</mo><mo>=</mo><mfrac><mrow><mn>1</mn><mo>/</mo><mn>3</mn></mrow><mrow><mn>2</mn><mo>/</mo><mn>3</mn></mrow></mfrac><mo>=</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mo>,</mo><mspace width="1em"/><mover accent="true"><mrow><mi>x</mi></mrow><mo>¯</mo></mover><mo>=</mo><mn>6</mn><mo>×</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mo>+</mo><mn>7</mn><mo>×</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mo>=</mo><mn>6.5</mn></mrow></math></div>
+<p>6.5はCの位置を要約する平均である。実際の二次元の問題では候補を全部並べる代わりに、長方形から座標配置をいくつも作り、返答の木と一致したものを残す。残った標本を次の座標推定に反映し、近いと推定した都市をまとめる。前節のギブスサンプリングが一つの配置を順次更新するのに対し、ここでは複数の配置を同じ返答に照らして選別している。</p>
+<p>三例で変わったのは尤度の作り方である。温度計では、同じ観測がいくつもの出口から異なる確率で起こる。天秤と道路の小例では、仮定した重さや座標から返答が決まる。どちらも各仮説の事前の重みに、その仮説から実際の観測が出る確率を掛ければよい。</p></section>
+</main></body></html>
